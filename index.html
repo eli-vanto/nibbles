@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nibbles - 2 Player</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; color: #eee; font-family: 'Courier New', monospace; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+  h1 { font-size: 1.4rem; margin-bottom: 8px; color: #0f0; }
+  #scoreboard { display: flex; gap: 40px; margin-bottom: 8px; font-size: 1rem; }
+  #scoreboard .p1 { color: #4f4; }
+  #scoreboard .p2 { color: #48f; }
+  canvas { border: 2px solid #333; background: #000; }
+  #info { margin-top: 10px; font-size: 0.75rem; color: #666; text-align: center; line-height: 1.6; }
+  #overlay { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font-size: 1.2rem; pointer-events: none; }
+  #overlay .sub { font-size: 0.8rem; color: #888; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>🐍 NIBBLES</h1>
+<div id="scoreboard">
+  <span class="p1">P1 (WASD): <span id="score1">0</span></span>
+  <span class="p2">P2 (Arrows): <span id="score2">0</span></span>
+</div>
+<div style="position:relative; display:inline-block;">
+  <canvas id="game" width="600" height="400"></canvas>
+  <div id="overlay"><span id="overlayText"></span><span class="sub" id="overlaySub"></span></div>
+</div>
+<div id="info">P1: WASD &nbsp;|&nbsp; P2: Arrow Keys &nbsp;|&nbsp; Space: Start / Restart</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const CELL = 20;
+const COLS = canvas.width / CELL;
+const ROWS = canvas.height / CELL;
+const score1El = document.getElementById('score1');
+const score2El = document.getElementById('score2');
+const overlayText = document.getElementById('overlayText');
+const overlaySub = document.getElementById('overlaySub');
+const overlay = document.getElementById('overlay');
+overlay.style.width = canvas.width + 'px';
+overlay.style.height = canvas.height + 'px';
+
+let state = 'waiting'; // waiting, playing, gameover
+let snakes, food, scores, tickInterval, tickRate;
+
+const DIRS = { up: {x:0,y:-1}, down: {x:0,y:1}, left: {x:-1,y:0}, right: {x:1,y:0} };
+
+function init() {
+  scores = [0, 0];
+  tickRate = 120;
+  snakes = [
+    { body: [{x:5,y:10},{x:4,y:10},{x:3,y:10}], dir: DIRS.right, nextDir: DIRS.right, color: '#4f4', dead: false },
+    { body: [{x:24,y:10},{x:25,y:10},{x:26,y:10}], dir: DIRS.left, nextDir: DIRS.left, color: '#48f', dead: false }
+  ];
+  placeFood();
+  score1El.textContent = 0;
+  score2El.textContent = 0;
+}
+
+function placeFood() {
+  const occupied = new Set();
+  snakes.forEach(s => s.body.forEach(p => occupied.add(p.x+','+p.y)));
+  let pos;
+  do { pos = { x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS) }; }
+  while (occupied.has(pos.x+','+pos.y));
+  food = pos;
+}
+
+function tick() {
+  snakes.forEach((s, i) => {
+    if (s.dead) return;
+    s.dir = s.nextDir;
+    const head = { x: s.body[0].x + s.dir.x, y: s.body[0].y + s.dir.y };
+
+    // wall collision
+    if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) { s.dead = true; return; }
+
+    // self collision
+    if (s.body.some(p => p.x === head.x && p.y === head.y)) { s.dead = true; return; }
+
+    // other snake collision
+    const other = snakes[1 - i];
+    if (other.body.some(p => p.x === head.x && p.y === head.y)) { s.dead = true; return; }
+
+    s.body.unshift(head);
+
+    if (head.x === food.x && head.y === food.y) {
+      scores[i]++;
+      (i === 0 ? score1El : score2El).textContent = scores[i];
+      placeFood();
+      // speed up slightly
+      tickRate = Math.max(60, tickRate - 2);
+      clearInterval(tickInterval);
+      tickInterval = setInterval(tick, tickRate);
+    } else {
+      s.body.pop();
+    }
+  });
+
+  // check game over
+  const alive = snakes.filter(s => !s.dead);
+  if (alive.length < 2) {
+    state = 'gameover';
+    clearInterval(tickInterval);
+    if (alive.length === 1) {
+      const winner = snakes.indexOf(alive[0]) + 1;
+      showOverlay(`Player ${winner} wins!`, 'Space to restart');
+    } else {
+      showOverlay("It's a tie!", 'Space to restart');
+    }
+  }
+
+  draw();
+}
+
+function draw() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // grid lines (subtle)
+  ctx.strokeStyle = '#151515';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= COLS; x++) { ctx.beginPath(); ctx.moveTo(x*CELL,0); ctx.lineTo(x*CELL,canvas.height); ctx.stroke(); }
+  for (let y = 0; y <= ROWS; y++) { ctx.beginPath(); ctx.moveTo(0,y*CELL); ctx.lineTo(canvas.width,y*CELL); ctx.stroke(); }
+
+  // food
+  ctx.fillStyle = '#f44';
+  ctx.shadowColor = '#f44';
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.arc(food.x*CELL+CELL/2, food.y*CELL+CELL/2, CELL/2-2, 0, Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // snakes
+  snakes.forEach(s => {
+    s.body.forEach((p, i) => {
+      ctx.fillStyle = s.dead ? '#555' : (i === 0 ? lighten(s.color) : s.color);
+      ctx.fillRect(p.x*CELL+1, p.y*CELL+1, CELL-2, CELL-2);
+    });
+  });
+}
+
+function lighten(hex) {
+  // quick brighten for head
+  return hex.replace(/[0-9a-f]/gi, c => {
+    const v = Math.min(15, parseInt(c,16)+3);
+    return v.toString(16);
+  });
+}
+
+function showOverlay(text, sub) {
+  overlayText.textContent = text;
+  overlaySub.textContent = sub || '';
+}
+
+function hideOverlay() {
+  overlayText.textContent = '';
+  overlaySub.textContent = '';
+}
+
+// Input
+const keyMap1 = { w: 'up', s: 'down', a: 'left', d: 'right' };
+const keyMap2 = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const opposites = { up:'down', down:'up', left:'right', right:'left' };
+
+document.addEventListener('keydown', e => {
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (state !== 'playing') {
+      state = 'playing';
+      hideOverlay();
+      init();
+      tickInterval = setInterval(tick, tickRate);
+    }
+    return;
+  }
+
+  if (state !== 'playing') return;
+
+  const k1 = keyMap1[e.key];
+  if (k1) {
+    e.preventDefault();
+    const cur = Object.entries(DIRS).find(([,v]) => v === snakes[0].dir)[0];
+    if (k1 !== opposites[cur]) snakes[0].nextDir = DIRS[k1];
+  }
+
+  const k2 = keyMap2[e.key];
+  if (k2) {
+    e.preventDefault();
+    const cur = Object.entries(DIRS).find(([,v]) => v === snakes[1].dir)[0];
+    if (k2 !== opposites[cur]) snakes[1].nextDir = DIRS[k2];
+  }
+});
+
+// Initial state
+init();
+draw();
+showOverlay('Press Space to Start', 'P1: WASD  •  P2: Arrows');
+</script>
+</body>
+</html>
